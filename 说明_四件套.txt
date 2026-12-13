@@ -1,0 +1,98 @@
+CarLife 四件套 安装包 · 2026-12-12
+==================================
+打包对象：CarLife 全屏 / 命令桥 V3 / 补位 V4 / 顶部下拉手势
+来源：车上正在跑的这一套，逐文件抓取，sha256 与车机现场一致
+打包时间：2026-12-12 22:33（车机时间 14:33，本地 22:33）
+
+
+一、这四个东西分别是什么
+------------------------
+1) CarLife 全屏
+   payload/vw/hmi/Resources/skin1/viewhandler.jar   10,465,363 B  1560 版视图，改它才真正满屏
+   payload/data/lge/cfs/cfs-agent20.jar                 15,867 B  V20 布局守护，attach 进 HMI，250ms 一拍
+   payload/data/lge/cfs/cfs_boot.sh                      2,491 B  开机等 HMI 起来再 attach（V20 + 补位）
+   机制：投屏中推 full（控制中心 0,0,1560,700、隐藏 MainBar）；
+         非投屏回 factory 基线（控制中心 195,0,1365,700、显示 MainBar）
+
+2) 命令桥 V3
+   payload/data/lge/cfs/cfs-bridge-v3.jar                3,894 B  attach 进 HMI 的命令通道
+   payload/data/lge/cfs/cfs-bridge-boot.sh               2,559 B  单独拉起桥
+   payload/data/lge/cfs/cfs-bridge-wait.sh                 672 B  等桥就绪
+   协议：echo 'exit' > /tmp/cfs-bridge3.cmd  → 结果写 /tmp/cfs-bridge3.done
+         支持 exit / full / ping <token>，实测往返 0–30ms
+
+3) 补位 V4
+   payload/data/lge/cfs/cfs-seat-v4.jar                  4,076 B
+   只在"舞台和 CARLIFE_MAIN 都是 1560"时检查控制中心 rect，不对且持续 300ms 才补，
+   间隔 ≥1200ms；不碰舞台/视图/左栏可见性/退出基线 —— 所以不会白闪、不会吃按键。
+   日志 /tmp/cfs-seat4.log
+
+4) 顶部下拉手势
+   payload/data/lge/cfs/cfs-gesture.sh                  23,300 B
+   payload/data/lge/cfs/gesture.conf                     1,504 B
+   payload/data/lge/cfs/cfs-exit.sh                      3,306 B   手动退出 / -r 恢复全屏
+   参数：POLL=0.1 TOP_Y=60 MIN_DROP=180 MAX_DRIFT=250 MODE=once IDLE_RESUME=10
+   行为：从顶部 60px 内下滑 ≥180px → 退出全屏（30ms）；离开 CarLife 满 2 秒 → 解除暂停；
+         退出后 10 秒无动作 → 自动回全屏
+
+
+二、安装（车机 root）
+--------------------
+  mkdir -p /tmp/cfs4 && tar xzf carlife-4in1-install-20261212.tar.gz -C /tmp/cfs4
+  sh /tmp/cfs4/install.sh
+  # 然后必须整车下电、等 30 秒、上电（jar 是 attach 进 HMI 的，viewhandler 也是启动时加载）
+
+  install.sh 会自动：校验 sha256 → 把旧文件备份到 /data/lge/backup/cfs-install-<时间戳>
+  → 停旧手势守护 → 铺 9 个文件 → 写 viewhandler → 在 /data/lge/wlan/hook.sh 的 run_hook 里补两行自启
+
+
+三、一键体检（新加的，装完/以后出问题先跑它）
+----------------------------------------------
+  sh /tmp/cfs4/status.sh
+
+现场实跑输出（本次打包前刚验证）：
+  HMI 主进程          [正常] pid=2903
+  全屏 viewhandler     [正常] 1560 版 10465363 B
+  V20 守护             [正常] 已 attach (pid=2903)
+    V20 心跳           tick=5040 state=factory
+  命令桥 V3           [正常] 回执 pong st-22522-1797086035 ms=0
+  补位 V4              [正常] seat v4 start tick=50ms wait=300ms (只修控制中心)
+    V4 最近            carlife absent
+  手势守护           [正常] pid=4121 在跑
+    手势参数         POLL=0.1 TOP_Y=60 MIN_DROP=180 MODE=once IDLE_RESUME=10
+    最近触发         2026-12-12 14:15:17 用户离开 CarLife（持续 2 秒）：提前解除暂停
+  开机自启           [正常] hook.sh 里有 2 行 cfs 挂载
+  结论：四项都在跑，开机自启完整。
+
+  注：state=factory 是 CarLife 不在前台时的正常基线，不是失败。
+
+
+四、回退
+--------
+  sh /tmp/cfs4/uninstall.sh            从最近一次 install 备份整体还原
+  sh /tmp/cfs4/uninstall.sh --purge    不还原，直接删四件套文件 + 用 /data/lge/backup/viewhandler.jar.bak.* 回原厂
+  仍要整车下电上电。
+
+
+五、红线
+--------
+  · 不要 systemctl restart carlife / vw-hmi：attach 的守护会全掉、CarLife 会话断，要换 jar 就整车下电上电
+  · / 是 dm-verity 只读，viewhandler 只能改 /vw（rw）上的那份
+  · V20 与手势共用暂停标志 /data/lge/cfs/daemon19.off；手动回全屏：sh /data/lge/cfs/cfs-exit.sh -r
+  · 补位 V4 只补控制中心一条 rect，别再往它里面加“补舞台/补视图”，那会抢 HMI 的重绘，白闪就回来了
+
+
+六、包内文件校验值（sha256）
+----------------------------
+  c5944eae…134ce02  data/lge/cfs/cfs_boot.sh
+  8197e0f2…7f5f1    data/lge/cfs/cfs-agent20.jar
+  823e0238…6d22095  data/lge/cfs/cfs-bridge-boot.sh
+  d1fcebbd…4e4b4d67 data/lge/cfs/cfs-bridge-v3.jar
+  88ecba5d…7195d79b data/lge/cfs/cfs-bridge-wait.sh
+  2c242e6a…a87ef22  data/lge/cfs/cfs-exit.sh
+  4d737643…5ed1d14  data/lge/cfs/cfs-gesture.sh
+  a2bed577…612dec5  data/lge/cfs/cfs-seat-v4.jar
+  0ba3d347…8a48171a data/lge/cfs/gesture.conf
+  9cb31e27…f19941452 data/lge/wlan/hook.sh（参考副本，install 只按行补自启，不整文件覆盖）
+  4354a43f…64c8a46  vw/hmi/Resources/skin1/viewhandler.jar
+  完整值见 MANIFEST.sha256，安装时脚本自动校验。
